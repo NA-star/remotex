@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,18 +13,18 @@ import (
 	"github.com/remotex/remotex/backend/internal/audit"
 	"github.com/remotex/remotex/backend/internal/auth"
 	"github.com/remotex/remotex/backend/internal/config"
+	"github.com/remotex/remotex/backend/internal/devices"
 	"github.com/remotex/remotex/backend/internal/httpx"
 	"github.com/remotex/remotex/backend/internal/mail"
 	"github.com/remotex/remotex/backend/internal/orgs"
 	"github.com/remotex/remotex/backend/internal/users"
-
-	"log/slog"
-	"time"
 )
 
 func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) http.Handler {
 	usersRepo := users.NewRepo(pool)
 	orgsRepo := orgs.NewRepo(pool)
+	devRepo := devices.NewRepo(pool)
+
 	auditLog := audit.New(pool, log)
 	mailer := &mail.LogMailer{Log: log}
 
@@ -30,8 +32,12 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 	authSvc := auth.NewService(pool, usersRepo, jwtIssuer, auditLog, mailer,
 		cfg.AccessTTL, cfg.RefreshTTL, cfg.VerifyTTL, cfg.ResetTTL, cfg.PublicBaseURL)
 	authHandler := auth.NewHandler(authSvc, log)
+
 	orgSvc := orgs.NewService(orgsRepo, auditLog)
 	orgHandler := orgs.NewHandler(orgSvc)
+
+	devSvc := devices.NewService(devRepo, auditLog)
+	devHandler := devices.NewHandler(devSvc)
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
@@ -59,7 +65,6 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
-			// Public + rate-limited
 			r.Group(func(r chi.Router) {
 				r.Use(httpx.RateLimit(rdb, "auth", cfg.RateLimitAuth, cfg.RateLimitWin))
 				r.Post("/register", authHandler.Register)
@@ -69,7 +74,6 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 				r.Post("/reset-password", authHandler.Reset)
 				r.Post("/verify-email", authHandler.VerifyEmail)
 			})
-			// Authenticated
 			r.Group(func(r chi.Router) {
 				r.Use(auth.AuthMiddleware(jwtIssuer))
 				r.Get("/me", authHandler.Me)
@@ -89,6 +93,15 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 				r.Post("/members", orgHandler.AddMember)
 				r.Delete("/members/{userId}", orgHandler.RemoveMember)
 			})
+		})
+
+		// --- NEW DEVICE ROUTES ---
+		r.Route("/devices", func(r chi.Router) {
+			r.Use(auth.AuthMiddleware(jwtIssuer))
+			r.Post("/enroll", devHandler.Enroll)
+			r.Get("/", devHandler.List)
+			r.Post("/{id}/heartbeat", devHandler.Heartbeat)
+			r.Post("/{id}/revoke", devHandler.Revoke)
 		})
 	})
 
