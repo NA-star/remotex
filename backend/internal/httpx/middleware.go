@@ -1,6 +1,8 @@
 package httpx
 
 import (
+	"bufio"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,6 +33,7 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.status = code
 	s.ResponseWriter.WriteHeader(code)
 }
+
 func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		s.status = 200
@@ -38,6 +41,27 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	n, err := s.ResponseWriter.Write(b)
 	s.bytes += n
 	return n, err
+}
+
+// Hijack allows WebSocket upgrades to take over the connection.
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack not supported by underlying ResponseWriter")
+	}
+	return hijacker.Hijack()
+}
+
+// Flush allows streaming responses.
+func (s *statusRecorder) Flush() {
+	if flusher, ok := s.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Unwrap is used by http.ResponseController to access underlying features.
+func (s *statusRecorder) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
 }
 
 func Logger(log *slog.Logger) func(http.Handler) http.Handler {

@@ -17,28 +17,39 @@ import (
 	"github.com/remotex/remotex/backend/internal/httpx"
 	"github.com/remotex/remotex/backend/internal/mail"
 	"github.com/remotex/remotex/backend/internal/orgs"
+	"github.com/remotex/remotex/backend/internal/signaling"
 	"github.com/remotex/remotex/backend/internal/users"
 )
 
 func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) http.Handler {
+	// 1. Initialize Repositories
 	usersRepo := users.NewRepo(pool)
 	orgsRepo := orgs.NewRepo(pool)
 	devRepo := devices.NewRepo(pool)
 
+	// 2. Initialize Core Services
 	auditLog := audit.New(pool, log)
 	mailer := &mail.LogMailer{Log: log}
 
+	// 3. Initialize Auth & JWT (MUST be before signaling)
 	jwtIssuer := auth.NewJWTIssuer(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience, cfg.AccessTTL)
 	authSvc := auth.NewService(pool, usersRepo, jwtIssuer, auditLog, mailer,
 		cfg.AccessTTL, cfg.RefreshTTL, cfg.VerifyTTL, cfg.ResetTTL, cfg.PublicBaseURL)
 	authHandler := auth.NewHandler(authSvc, log)
 
+	// 4. Initialize Domain Handlers
 	orgSvc := orgs.NewService(orgsRepo, auditLog)
 	orgHandler := orgs.NewHandler(orgSvc)
 
 	devSvc := devices.NewService(devRepo, auditLog)
 	devHandler := devices.NewHandler(devSvc)
 
+	// 5. Initialize Signaling (Depends on jwtIssuer & devRepo)
+	sigHub := signaling.NewHub(log)
+	go sigHub.Run(context.Background())
+	sigHandler := signaling.NewHandler(sigHub, jwtIssuer, devRepo, log)
+
+	// 6. Setup Router
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
 	r.Use(httpx.ClientIP)
@@ -64,6 +75,7 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
+		// --- AUTH ROUTES ---
 		r.Route("/auth", func(r chi.Router) {
 			r.Group(func(r chi.Router) {
 				r.Use(httpx.RateLimit(rdb, "auth", cfg.RateLimitAuth, cfg.RateLimitWin))
@@ -81,6 +93,7 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 			})
 		})
 
+		// --- ORGANIZATION ROUTES ---
 		r.Route("/organizations", func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(jwtIssuer))
 			r.Get("/", orgHandler.List)
@@ -95,7 +108,7 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 			})
 		})
 
-		// --- NEW DEVICE ROUTES ---
+		// --- DEVICE ROUTES ---
 		r.Route("/devices", func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(jwtIssuer))
 			r.Post("/enroll", devHandler.Enroll)
@@ -103,6 +116,9 @@ func Build(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.L
 			r.Post("/{id}/heartbeat", devHandler.Heartbeat)
 			r.Post("/{id}/revoke", devHandler.Revoke)
 		})
+
+		// --- SIGNALING ROUTE ---
+		r.Get("/signal", sigHandler.ServeWS)
 	})
 
 	return r

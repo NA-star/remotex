@@ -71,6 +71,18 @@ func (r *Repo) GetByID(ctx context.Context, id string) (*Device, error) {
 	return &d, err
 }
 
+func (r *Repo) GetByCode(ctx context.Context, code string) (*Device, error) {
+	var d Device
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, organization_id, device_code, device_name, platform, platform_version, agent_version, status, last_seen_at, enrolled_at, revoked_at
+		FROM devices WHERE device_code = $1`, code,
+	).Scan(&d.ID, &d.OrganizationID, &d.DeviceCode, &d.DeviceName, &d.Platform, &d.PlatformVersion, &d.AgentVersion, &d.Status, &d.LastSeenAt, &d.EnrolledAt, &d.RevokedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	return &d, err
+}
+
 func (r *Repo) ListByOrg(ctx context.Context, orgID string) ([]*Device, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, organization_id, device_code, device_name, platform, platform_version, agent_version, status, last_seen_at, enrolled_at, revoked_at
