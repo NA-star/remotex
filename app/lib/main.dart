@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'api_client.dart';
 
 void main() {
@@ -150,6 +153,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   List<dynamic> _devices = [];
   bool _loading = true;
+  Uint8List? _remoteScreenBytes;
 
   @override
   void initState() {
@@ -162,7 +166,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       final api = ref.read(apiProvider);
       final orgs = await api.getOrganizations();
       if (orgs.isNotEmpty) {
-        // Assuming the first org for now (M1 architecture)
         final devs = await api.getDevices(orgs[0]['ID']);
         setState(() { _devices = devs; _loading = false; });
       } else {
@@ -171,6 +174,63 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     } catch (e) {
       setState(() => _loading = false);
     }
+  }
+
+  void _connectToDevice(String deviceCode) {
+    final sessionId = "session-${DateTime.now().millisecondsSinceEpoch}";
+    
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text("Connecting to $deviceCode..."), backgroundColor: Colors.blue),
+    );
+
+    // 1. Connect to Go Signaling
+    final signalChannel = ref.read(apiProvider).connectSignaling(deviceCode);
+    
+    signalChannel.stream.listen((message) {
+      print("SIGNALING MSG: $message");
+      final data = jsonDecode(message);
+      if (data['type'] == 'session.approve') {
+        print("APPROVED! Connecting to relay...");
+        _connectToRelay(sessionId);
+      }
+    });
+
+    // Send Request
+    final requestPayload = {
+      "version": 1,
+      "messageId": "msg-${DateTime.now().millisecondsSinceEpoch}",
+      "type": "session.request",
+      "timestamp": DateTime.now().toUtc().toIso8601String(),
+      "payload": {
+        "session_id": sessionId,
+        "target_device_id": deviceCode,
+        "operator_id": "user-123",
+        "operator_name": "Test Operator"
+      }
+    };
+    signalChannel.sink.add(jsonEncode(requestPayload));
+  }
+
+  void _connectToRelay(String sessionId) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Approved! Connecting Video Feed..."), backgroundColor: Colors.green),
+    );
+
+    final relayUri = Uri.parse('ws://127.0.0.1:8081/relay?session_id=$sessionId&role=operator');
+    final relayChannel = WebSocketChannel.connect(relayUri);
+
+    relayChannel.stream.listen((data) {
+      if (data is List<int>) {
+        if (_remoteScreenBytes == null) {
+          print("FIRST IMAGE RECEIVED! Size: ${data.length} bytes");
+        }
+        setState(() {
+          _remoteScreenBytes = Uint8List.fromList(data);
+        });
+      }
+    }, onError: (e) {
+      print("Relay Error: $e");
+    });
   }
 
   @override
@@ -193,6 +253,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // --- REMOTE SCREEN VIEWER ---
+                  if (_remoteScreenBytes != null) ...[
+                    Container(
+                      height: 400,
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 24),
+                      decoration: BoxDecoration(
+                        color: Colors.black,
+                        border: Border.all(color: primaryColor, width: 2),
+                      ),
+                      child: InteractiveViewer(
+                        child: Image.memory(
+                          _remoteScreenBytes!,
+                          gaplessPlayback: true,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    const Text("● LIVE REMOTE SCREEN", style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 16)),
+                    const SizedBox(height: 32),
+                  ],
+
+                  // --- DEVICE LIST ---
                   const Text("My Devices", style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 16),
                   Expanded(
@@ -215,11 +298,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   title: Text(dev['device_name'], style: const TextStyle(fontWeight: FontWeight.bold)),
                                   subtitle: Text("${dev['device_code']} • ${dev['platform']}"),
                                   trailing: ElevatedButton(
-                                    onPressed: isOnline ? () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text("Connecting to Remote Engine... (M7)")),
-                                      );
-                                    } : null,
+                                    onPressed: isOnline ? () => _connectToDevice(dev['device_code']) : null,
                                     child: Text(isOnline ? "Connect" : "Offline"),
                                   ),
                                 ),

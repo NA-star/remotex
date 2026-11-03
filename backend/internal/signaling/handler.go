@@ -42,16 +42,22 @@ func (h *Handler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// A device connects with its User's JWT + ?device_id=... for now.
 	// (In M4, devices will authenticate with their device public keys).
 	deviceID := r.URL.Query().Get("device_id")
+	role := r.URL.Query().Get("role")
+
 	if deviceID == "" {
 		httpx.Fail(w, http.StatusBadRequest, "BAD_REQUEST", "Missing device_id query parameter")
 		return
 	}
 
-	// Verify device exists and is not revoked
-	dev, err := h.devRepo.GetByCode(r.Context(), deviceID)
-	if err != nil || dev.RevokedAt != nil {
-		httpx.Fail(w, http.StatusForbidden, "FORBIDDEN", "Device not found or revoked")
-		return
+	finalDeviceID := deviceID
+
+	if role != "operator" {
+		dev, err := h.devRepo.GetByCode(r.Context(), deviceID)
+		if err != nil || dev.RevokedAt != nil {
+			httpx.Fail(w, http.StatusForbidden, "FORBIDDEN", "Device not found or revoked")
+			return
+		}
+		finalDeviceID = dev.DeviceCode
 	}
 
 	// 3. Upgrade to WebSocket
@@ -65,7 +71,7 @@ func (h *Handler) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Create client and register with Hub
 	client := &Client{
-		DeviceID: dev.DeviceCode,
+		DeviceID: finalDeviceID,
 		UserID:   claims.Subject,
 		Conn:     conn,
 		Send:     make(chan []byte, 256),
@@ -81,7 +87,7 @@ func (h *Handler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	go client.WritePump(ctx)
 
 	// Send a welcome message
-	welcome := NewEnvelope("device.registered", DeviceRegisterPayload{DeviceID: dev.DeviceCode})
+	welcome := NewEnvelope("device.registered", DeviceRegisterPayload{DeviceID: finalDeviceID})
 	wb, _ := json.Marshal(welcome)
 	client.Send <- wb
 

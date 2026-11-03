@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:web_socket_channel/status.dart' as status;
 
 class ApiClient {
   // Note: Use 127.0.0.1 to avoid Windows IPv6 localhost issues
@@ -46,5 +48,12 @@ class ApiClient {
       return data['data'] ?? [];
     }
     throw Exception('Failed to load devices');
+  }
+
+    // Connects to the Go Signaling server
+  WebSocketChannel connectSignaling(String deviceId) {
+    // Note: We pass the JWT token and device ID as query parameters
+    final uri = Uri.parse('ws://127.0.0.1:8080/api/v1/signal?token=$_token&device_id=OP-Operator&role=operator');
+    return WebSocketChannel.connect(uri);
   }
 }

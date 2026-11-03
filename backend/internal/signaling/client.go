@@ -91,6 +91,11 @@ func (c *Client) handleMessage(ctx context.Context, env Envelope, log *slog.Logg
 			return
 		}
 
+		// NEW: Save who requested this session
+		c.Hub.mu.Lock()
+		c.Hub.sessionOperators[payload.SessionID] = c.DeviceID
+		c.Hub.mu.Unlock()
+
 		// Route the request to the target device
 		forwarded := NewEnvelope("session.request", payload)
 		b, _ := json.Marshal(forwarded)
@@ -106,6 +111,17 @@ func (c *Client) handleMessage(ctx context.Context, env Envelope, log *slog.Logg
 			payload.SessionID = rej.SessionID
 		} else {
 			_ = json.Unmarshal(env.Payload, &payload)
+		}
+
+		// NEW: Forward the approve/reject to the Operator who requested it!
+		c.Hub.mu.RLock()
+		opID, exists := c.Hub.sessionOperators[payload.SessionID]
+		c.Hub.mu.RUnlock()
+
+		if exists {
+			forwarded := NewEnvelope(env.Type, payload)
+			b, _ := json.Marshal(forwarded)
+			c.Hub.SendToDevice(opID, b) // Send to Operator!
 		}
 
 		// In M3, we don't track session ownership yet (we'll do that in M4),

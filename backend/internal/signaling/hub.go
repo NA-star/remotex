@@ -20,15 +20,17 @@ type Client struct {
 // Hub maintains the set of active clients.
 type Hub struct {
 	// Registered clients by DeviceID
-	clients map[string]*Client
-	mu      sync.RWMutex
-	log     *slog.Logger
+	clients          map[string]*Client
+	mu               sync.RWMutex
+	log              *slog.Logger
+	sessionOperators map[string]string
 }
 
 func NewHub(log *slog.Logger) *Hub {
 	return &Hub{
-		clients: make(map[string]*Client),
-		log:     log,
+		clients:          make(map[string]*Client),
+		sessionOperators: make(map[string]string),
+		log:              log,
 	}
 }
 
