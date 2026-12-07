@@ -47,8 +47,8 @@ async fn main() -> Result<()> {
     }
 
     // 2. Connect to Go Signaling Server
-    let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJ0eXAiOiJhY2Nlc3MiLCJpc3MiOiJyZW1vdGV4Iiwic3ViIjoiZTNmODgwOTAtOTBhZi00MzE3LWIxZjMtNmMzMDllNDU3YzJhIiwiYXVkIjpbInJlbW90ZXgtY2xpZW50cyJdLCJleHAiOjE3OTM2OTkwOTIsIm5iZiI6MTc5MzY5ODE5MiwiaWF0IjoxNzkzNjk4MTkyfQ.669zaSNakY_fKa2xy9xcNeQWSZDlzspashrQsPZu27k"; // <-- Yahan apna fresh token daalein
-    let device_id = "RX-139627";
+    let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJ0eXAiOiJhY2Nlc3MiLCJpc3MiOiJyZW1vdGV4Iiwic3ViIjoiNDViYzI2MWQtYzQ1Ny00OTc4LThhYmItMDFhODhiMTdmMzMxIiwiYXVkIjpbInJlbW90ZXgtY2xpZW50cyJdLCJleHAiOjE3OTY2MjY0MjIsIm5iZiI6MTc5NjYyNTUyMiwiaWF0IjoxNzk2NjI1NTIyfQ.V9u1AbQVfVUL9Um9B01nwCyGS3MhQlgZki07Y-Sl1gs"; // <-- Yahan apna fresh token daalein
+    let device_id = "RX-335187";
     let signal_url = format!("ws://127.0.0.1:8080/api/v1/signal?token={}&device_id={}", token, device_id);
     
     // FIX: Pass &str directly
